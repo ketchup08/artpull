@@ -1,4 +1,7 @@
+import json
 import sqlite3
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 SCHEMA = """
@@ -32,20 +35,38 @@ CREATE TABLE IF NOT EXISTS works (
 CREATE INDEX IF NOT EXISTS works_author ON works(author_id);
 """
 
+MIGRATIONS = {
+    "authors": {"collection": "TEXT NOT NULL DEFAULT ''"},
+    "works": {
+        "thumb_path": "TEXT",
+        "tags": "TEXT NOT NULL DEFAULT ''",
+        "pushed_at": "TEXT",
+    },
+}
 
-def connect(path: Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(path)
-    conn.row_factory = sqlite3.Row
-    return conn
+
+@contextmanager
+def connect(path: Path) -> Iterator[sqlite3.Connection]:
+    with closing(sqlite3.connect(path, timeout=30)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        with conn:
+            yield conn
 
 
 def init(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with connect(path) as conn:
         conn.executescript(SCHEMA)
-        columns = {row["name"] for row in conn.execute("PRAGMA table_info(authors)")}
-        if "collection" not in columns:
-            conn.execute("ALTER TABLE authors ADD COLUMN collection TEXT NOT NULL DEFAULT ''")
+        for table, wanted in MIGRATIONS.items():
+            columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+            for name, kind in wanted.items():
+                if name not in columns:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+
+
+class DuplicateAuthor(ValueError):
+    pass
 
 
 def add_author(
@@ -56,6 +77,8 @@ def add_author(
     collection: str = "",
 ) -> int:
     with connect(path) as conn:
+        if conn.execute("SELECT 1 FROM authors WHERE name=?", (name,)).fetchone():
+            raise DuplicateAuthor(f"author {name!r} already exists")
         cur = conn.execute(
             "INSERT INTO authors(name, interval_hours, auto_push, collection, created_at) "
             "VALUES(?,?,?,?,datetime('now'))",
@@ -64,9 +87,14 @@ def add_author(
         return int(cur.lastrowid)
 
 
-def update_author_collection(path: Path, author_id: int, collection: str) -> None:
+def update_author(
+    path: Path, author_id: int, collection: str, auto_push: bool, interval_hours: int
+) -> None:
     with connect(path) as conn:
-        conn.execute("UPDATE authors SET collection=? WHERE id=?", (collection, author_id))
+        conn.execute(
+            "UPDATE authors SET collection=?, auto_push=?, interval_hours=? WHERE id=?",
+            (collection, int(auto_push), interval_hours, author_id),
+        )
 
 
 def list_authors(path: Path) -> list[sqlite3.Row]:
@@ -89,14 +117,11 @@ def mark_last_fetch(path: Path, author_id: int) -> None:
         conn.execute("UPDATE authors SET last_fetch_at=datetime('now') WHERE id=?", (author_id,))
 
 
-def work_exists(path: Path, source: str, source_id: str) -> bool:
+def find_work(path: Path, source: str, source_id: str) -> sqlite3.Row | None:
     with connect(path) as conn:
-        return (
-            conn.execute(
-                "SELECT 1 FROM works WHERE source=? AND source_id=?", (source, source_id)
-            ).fetchone()
-            is not None
-        )
+        return conn.execute(
+            "SELECT * FROM works WHERE source=? AND source_id=?", (source, source_id)
+        ).fetchone()
 
 
 def upsert_work(
@@ -116,7 +141,14 @@ def upsert_work(
         conn.execute(
             """INSERT INTO works(author_id, source, source_id, title, artist, year, medium,
             license, image_url, thumb_url, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,datetime('now'))
-            ON CONFLICT(source, source_id) DO UPDATE SET author_id=excluded.author_id""",
+            ON CONFLICT(source, source_id) DO UPDATE SET
+                title=COALESCE(NULLIF(excluded.title, ''), title),
+                artist=COALESCE(NULLIF(excluded.artist, ''), artist),
+                year=COALESCE(NULLIF(excluded.year, ''), year),
+                medium=COALESCE(NULLIF(excluded.medium, ''), medium),
+                license=COALESCE(NULLIF(excluded.license, ''), license),
+                image_url=COALESCE(NULLIF(excluded.image_url, ''), image_url),
+                thumb_url=COALESCE(NULLIF(excluded.thumb_url, ''), thumb_url)""",
             (author_id, source, source_id, title, artist, year, medium, license, image_url, thumb_url),
         )
         row = conn.execute(
@@ -131,10 +163,18 @@ def set_thumb(path: Path, work_id: int, thumb_path: str) -> None:
 
 
 def set_tags(path: Path, work_id: int, tags: list[str]) -> None:
-    import json
-
     with connect(path) as conn:
         conn.execute("UPDATE works SET tags=? WHERE id=?", (json.dumps(tags), work_id))
+
+
+def parse_tags(value: str | None) -> list[str]:
+    if not value:
+        return []
+    try:
+        tags = json.loads(value)
+    except ValueError:
+        return []
+    return [str(t) for t in tags] if isinstance(tags, list) else []
 
 
 def set_pushed(path: Path, work_id: int, at: str) -> None:
@@ -148,6 +188,14 @@ def list_works(path: Path, author_id: int | None = None) -> list[sqlite3.Row]:
             return conn.execute("SELECT * FROM works ORDER BY id DESC").fetchall()
         return conn.execute(
             "SELECT * FROM works WHERE author_id=? ORDER BY id DESC", (author_id,)
+        ).fetchall()
+
+
+def unpushed_works(path: Path, author_id: int) -> list[sqlite3.Row]:
+    with connect(path) as conn:
+        return conn.execute(
+            "SELECT * FROM works WHERE author_id=? AND pushed_at IS NULL ORDER BY id",
+            (author_id,),
         ).fetchall()
 
 

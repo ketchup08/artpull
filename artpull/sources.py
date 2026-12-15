@@ -1,3 +1,6 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 import httpx
 
 from frame_server.library.museums import (
@@ -8,6 +11,7 @@ from frame_server.library.museums import (
     MetropolitanMuseum,
     Openverse,
     WikimediaCommons,
+    client,
 )
 
 from .config import Config
@@ -22,7 +26,8 @@ SOURCES = {
 }
 
 
-def build(cfg: Config) -> dict[str, object]:
-    http = httpx.Client(timeout=30.0, follow_redirects=True)
+@contextmanager
+def opened(cfg: Config) -> Iterator[tuple[httpx.Client, dict[str, object]]]:
     access = Access(europeana_key=cfg.europeana_key or "api2demo")
-    return {key: cls(http, access=access) for key, cls in SOURCES.items()}
+    with client() as http:
+        yield http, {key: cls(http, access=access) for key, cls in SOURCES.items()}

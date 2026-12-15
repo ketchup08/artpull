@@ -1,6 +1,6 @@
-import json
+import logging
+import re
 from datetime import datetime, timezone
-from pathlib import Path
 
 import httpx
 
@@ -8,7 +8,9 @@ from .color import analyse
 from .config import Config
 from . import db
 from .monbooru import Monbooru
-from .sources import build
+from .sources import opened
+
+log = logging.getLogger(__name__)
 
 
 def _tags(artist: str, color_tags: list[str]) -> list[str]:
@@ -21,56 +23,56 @@ def _tags(artist: str, color_tags: list[str]) -> list[str]:
 
 
 def fetch_author(cfg: Config, author: dict) -> tuple[int, int]:
-    path = cfg.data_dir / "artpull.db"
-    sources = build(cfg)
+    """Search every source for the author's works and store the new ones.
+
+    Returns (added, already_known)."""
+    path = cfg.db_path
     added = 0
     seen = 0
-    for key, source in sources.items():
-        try:
-            _, items = source.search_by(author["name"], limit=cfg.max_per_source)
-        except Exception:
-            continue
-        for item in items:
-            if db.work_exists(path, key, item.id.split(":", 1)[-1]):
-                seen += 1
+    with opened(cfg) as (http, sources):
+        for key, source in sources.items():
+            try:
+                _, items = source.search_by(author["name"], limit=cfg.max_per_source)
+            except Exception:
+                log.warning("search on %s failed for %r", key, author["name"], exc_info=True)
                 continue
-            thumb_path = ""
-            if item.thumb_url:
+            for item in items:
+                if db.find_work(path, key, item.source_id) is not None:
+                    seen += 1
+                    continue
+                work_id = db.upsert_work(
+                    path,
+                    author["id"],
+                    key,
+                    item.source_id,
+                    item.title,
+                    item.artist,
+                    str(item.year or ""),
+                    item.medium,
+                    item.license,
+                    item.image_url,
+                    item.thumb_url,
+                )
+                added += 1
+                if not item.thumb_url:
+                    continue
                 try:
-                    resp = httpx.get(item.thumb_url, timeout=30.0, follow_redirects=True)
+                    resp = http.get(item.thumb_url)
                     resp.raise_for_status()
-                    thumb_file = cfg.data_dir / "thumbs" / _safe(f"{key}_{item.source_id}.jpg")
-                    thumb_file.parent.mkdir(parents=True, exist_ok=True)
-                    thumb_file.write_bytes(resp.content)
-                    thumb_path = str(thumb_file)
                 except Exception:
-                    pass
-            work_id = db.upsert_work(
-                path,
-                author["id"],
-                key,
-                item.id.split(":", 1)[-1],
-                item.title,
-                item.artist,
-                str(item.year or ""),
-                item.medium,
-                item.license,
-                item.image_url,
-                item.thumb_url,
-            )
-            if thumb_path:
-                db.set_thumb(path, work_id, thumb_path)
-                try:
-                    tags, _ = analyse(Path(thumb_path).read_bytes(), item.medium, "")
-                    db.set_tags(path, work_id, _tags(item.artist, tags))
-                except Exception:
-                    pass
-            added += 1
+                    log.warning("thumbnail download failed: %s", item.thumb_url, exc_info=True)
+                    continue
+                thumb_file = cfg.data_dir / "thumbs" / _safe(f"{key}_{item.source_id}.jpg")
+                thumb_file.parent.mkdir(parents=True, exist_ok=True)
+                thumb_file.write_bytes(resp.content)
+                db.set_thumb(path, work_id, str(thumb_file))
+                color_tags, _ = analyse(resp.content, item.medium, "")
+                db.set_tags(path, work_id, _tags(item.artist, color_tags))
     db.mark_last_fetch(path, author["id"])
     return added, seen
 
 
-def push_work(cfg: Config, work: dict) -> str:
+def push_work(cfg: Config, work: dict) -> dict:
     url = work["image_url"] or work["thumb_url"]
     if not url:
         raise ValueError("no image")
@@ -78,30 +80,25 @@ def push_work(cfg: Config, work: dict) -> str:
     response.raise_for_status()
     color_tags, _ = analyse(response.content, work["medium"], "")
     tags = _tags(work["artist"], color_tags)
-    db.set_tags(cfg.data_dir / "artpull.db", work["id"], tags)
+    db.set_tags(cfg.db_path, work["id"], tags)
     filename = _safe(f"{work['source']}_{work['source_id']}.jpg")
-    author = db.get_author(cfg.data_dir / "artpull.db", work["author_id"])
+    author = db.get_author(cfg.db_path, work["author_id"])
     collection = (author["collection"] if author else "") or cfg.monbooru_default_collection
     result = Monbooru(cfg.monbooru_url, cfg.monbooru_token).push(
         response.content, filename, tags, collection
     )
     at = datetime.now(timezone.utc).isoformat()
-    db.set_pushed(cfg.data_dir / "artpull.db", work["id"], at)
-    return json.dumps({"id": result.get("id"), "tags": tags})
+    db.set_pushed(cfg.db_path, work["id"], at)
+    return {"id": result.get("id"), "tags": tags}
 
 
 def push_author(cfg: Config, author_id: int) -> None:
-    path = cfg.data_dir / "artpull.db"
-    for work in db.list_works(path, author_id):
-        if work["pushed_at"]:
-            continue
+    for work in db.unpushed_works(cfg.db_path, author_id):
         try:
             push_work(cfg, dict(work))
         except Exception:
-            pass
+            log.warning("push of work %s failed", work["id"], exc_info=True)
 
 
 def _safe(name: str) -> str:
-    import re
-
     return re.sub(r"[^A-Za-z0-9._-]", "_", name)[:120]
