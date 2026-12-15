@@ -20,16 +20,35 @@ Add an author in `/authors`, press fetch, then push works to monbooru from
 
 ## Docker Compose
 
+Save this as `docker-compose.yml` — no repo clone needed:
+
 ```
-cp .env.example .env
-# set MONBOORU_URL and MONBOORU_TOKEN (monbooru API token)
+services:
+  artpull:
+    image: ghcr.io/ketchup08/artpull:latest
+    ports:
+      - "8000:8000"
+    environment:
+      DATA_DIR: /data
+      MONBOORU_URL: http://localhost:8455
+      MONBOORU_TOKEN: ""
+      EUROPEANA_KEY: ""
+      FETCH_INTERVAL_HOURS: "24"
+      MAX_PER_SOURCE: "10"
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+```
+
+Set `MONBOORU_URL` and `MONBOORU_TOKEN` to your monbooru, then:
+
+```
 docker compose up -d
 ```
 
-Open http://localhost:8000. Data lives in ./data and settings come from .env.
-
-To build the image locally instead of pulling the published one, replace
-`image:` with `build: .` in docker-compose.yml and run `docker compose up -d --build`.
+Open http://localhost:8000. Data lives in ./data. To build from source instead
+of the published image, replace `image:` with `build: .` and run
+`docker compose up -d --build`.
 
 Pushes build a Docker image on every push and publish it to GHCR under the
 repository's packages.
