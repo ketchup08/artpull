@@ -145,10 +145,30 @@ def test_push_uses_default_collection(tmp_path):
             },
         )
         assert b"Default Art" in bodies[0]
+        assert b'"artist:Artist"' in bodies[0]
         row = db.get_work(path, work_id)
         assert row is not None and row["tags"]
+        assert db.parse_tags(row["tags"])[0] == "artist:Artist"
     finally:
         server.shutdown()
+
+
+def test_tags_prefix_artist_and_keep_colour_tags():
+    from artpull.service import _tags
+
+    colours = ["red", "dominant_blue", "warm"]
+    assert _tags("Claude Monet", colours) == [
+        "artist:Claude_Monet", "red", "dominant_blue", "warm",
+    ]
+    # Colour tags pass through untouched: no category is invented for them.
+    assert _tags("", colours) == colours
+    assert _tags("   ", colours) == colours
+    # An artist already spelled as a form is not prefixed twice.
+    assert _tags("artist:Claude_Monet", [])[0] == "artist:Claude_Monet"
+    assert _tags("Artist:Claude Monet", [])[0] == "artist:Claude_Monet"
+    assert _tags("  Vincent  van Gogh ", ["red", "red"]) == [
+        "artist:Vincent_van_Gogh", "red",
+    ]
 
 
 def test_redirect_keeps_query():
@@ -315,7 +335,9 @@ def test_fetch_author_uses_opened_sources(tmp_path, monkeypatch):
     assert set(works) == {"1", "2"}
     assert works["1"]["year"] == "1900"
     assert works["1"]["thumb_path"] and Path(works["1"]["thumb_path"]).exists()
-    assert "Fake_Artist" in db.parse_tags(works["1"]["tags"])
+    stored = db.parse_tags(works["1"]["tags"])
+    assert stored[0] == "artist:Fake_Artist"
+    assert "Fake_Artist" not in stored
     assert works["2"]["thumb_path"] is None
     assert db.get_author(path, author_id)["last_fetch_at"]
 

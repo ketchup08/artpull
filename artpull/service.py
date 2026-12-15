@@ -13,10 +13,20 @@ from .sources import opened
 log = logging.getLogger(__name__)
 
 
+def _artist_tag(artist: str) -> str:
+    """Spell the artist as a monbooru artist-category tag form."""
+    name = "_".join(artist.split())
+    # monbooru matches category prefixes in any case; don't prefix twice.
+    if name[:7].lower() == "artist:":
+        name = name[7:].lstrip("_")
+    return f"artist:{name}" if name else ""
+
+
 def _tags(artist: str, color_tags: list[str]) -> list[str]:
     tags = []
-    if artist.strip():
-        tags.append(artist.strip().replace(" ", "_"))
+    artist_tag = _artist_tag(artist)
+    if artist_tag:
+        tags.append(artist_tag)
     tags.extend(color_tags)
     seen = set()
     return [t for t in tags if not (t in seen or seen.add(t))]

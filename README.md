@@ -28,6 +28,12 @@ With auto push enabled, fetching (manual or scheduled) also pushes the
 author's unpushed works; tags are stored when works are fetched and again when
 they are pushed.
 
+Tags use monbooru's tag forms. The artist is sent in the artist category as
+`artist:<Name>`, with spaces turned into underscores (`Claude Monet` becomes
+`artist:Claude_Monet`); a name already starting with `artist:` is not
+prefixed again. Colour tags from frame are sent as bare names, so they land
+in monbooru's general category.
+
 `FETCH_INTERVAL_HOURS` and `MAX_PER_SOURCE` must be whole numbers of at least
 1; the app refuses to start otherwise.
 
