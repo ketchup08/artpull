@@ -96,6 +96,75 @@ def test_author_flow(tmp_path):
     assert "Test Artist" in response.text
 
 
+def test_push_uses_default_collection(tmp_path):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+
+    from artpull import service
+
+    bodies = []
+    image = Image.new("RGB", (64, 64), (30, 30, 200))
+    buf = BytesIO()
+    image.save(buf, format="JPEG")
+    jpeg = buf.getvalue()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("content-type", "image/jpeg")
+            self.send_header("content-length", str(len(jpeg)))
+            self.end_headers()
+            self.wfile.write(jpeg)
+
+        def do_POST(self):
+            length = int(self.headers.get("content-length", 0))
+            bodies.append(self.rfile.read(length))
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"id": 2}')
+
+        def log_message(self, format, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        path = tmp_path / "artpull.db"
+        db.init(path)
+        author_id = db.add_author(path, "Default Artist", 24, False, "")
+        image_url = f"http://127.0.0.1:{server.server_port}/image.jpg"
+        work_id = db.upsert_work(
+            path, author_id, "test", "1", "Work", "Artist", "", "", "",
+            image_url, "",
+        )
+        test_cfg = Config(
+            monbooru_url=f"http://127.0.0.1:{server.server_port}",
+            monbooru_token="test",
+            europeana_key="",
+            data_dir=tmp_path,
+            fetch_interval_hours=24,
+            max_per_source=5,
+            monbooru_default_collection="Default Art",
+        )
+        service.push_work(
+            test_cfg,
+            {
+                "id": work_id,
+                "author_id": author_id,
+                "source": "test",
+                "source_id": "1",
+                "artist": "Artist",
+                "medium": "",
+                "image_url": image_url,
+                "thumb_url": "",
+            },
+        )
+        assert b"Default Art" in bodies[0]
+    finally:
+        server.shutdown()
+
+
 def test_author_collection(tmp_path):
     client = TestClient(create_app(cfg(tmp_path, "http://127.0.0.1:1")))
     response = client.post(

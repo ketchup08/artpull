@@ -11,6 +11,7 @@ class Config:
     data_dir: Path
     fetch_interval_hours: int
     max_per_source: int
+    monbooru_default_collection: str = ""
 
 
 def load() -> Config:
@@ -21,4 +22,5 @@ def load() -> Config:
         data_dir=Path(os.environ.get("DATA_DIR", "data")),
         fetch_interval_hours=int(os.environ.get("FETCH_INTERVAL_HOURS", "24")),
         max_per_source=int(os.environ.get("MAX_PER_SOURCE", "10")),
+        monbooru_default_collection=os.environ.get("MONBOORU_DEFAULT_COLLECTION", ""),
     )

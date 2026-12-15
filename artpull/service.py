@@ -75,7 +75,7 @@ def push_work(cfg: Config, work: dict) -> str:
     tags = _tags(work["artist"], color_tags)
     filename = _safe(f"{work['source']}_{work['source_id']}.jpg")
     author = db.get_author(cfg.data_dir / "artpull.db", work["author_id"])
-    collection = author["collection"] if author else ""
+    collection = (author["collection"] if author else "") or cfg.monbooru_default_collection
     result = Monbooru(cfg.monbooru_url, cfg.monbooru_token).push(
         response.content, filename, tags, collection
     )
