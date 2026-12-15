@@ -56,8 +56,8 @@ def test_push_to_monbooru(tmp_path):
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             length = int(self.headers.get("content-length", 0))
-            self.rfile.read(length)
-            pushed.append(True)
+            body = self.rfile.read(length)
+            pushed.append(body)
             self.send_response(200)
             self.send_header("content-type", "application/json")
             self.end_headers()
@@ -74,9 +74,13 @@ def test_push_to_monbooru(tmp_path):
         image = Image.new("RGB", (32, 32), (30, 30, 200))
         buf = BytesIO()
         image.save(buf, format="JPEG")
-        result = monbooru.push(buf.getvalue(), "x.jpg", ["artist_x", "red"])
+        result = monbooru.push(
+            buf.getvalue(), "x.jpg", ["artist_x", "red"], "Modern Art"
+        )
         assert result["id"] == 7
         assert pushed
+        assert b'name="collection"' in pushed[0]
+        assert b"Modern Art" in pushed[0]
     finally:
         server.shutdown()
 
@@ -90,6 +94,37 @@ def test_author_flow(tmp_path):
     assert authors[0]["name"] == "Test Artist"
     response = client.get("/authors")
     assert "Test Artist" in response.text
+
+
+def test_author_collection(tmp_path):
+    client = TestClient(create_app(cfg(tmp_path, "http://127.0.0.1:1")))
+    response = client.post(
+        "/authors",
+        data={"name": "Coll Artist", "interval_hours": "24", "collection": "Modern Art"},
+    )
+    assert response.status_code == 200
+    author = db.list_authors(tmp_path / "artpull.db")[0]
+    assert author["collection"] == "Modern Art"
+    response = client.post(
+        f"/authors/{author['id']}/update", data={"collection": "Impressionism"}
+    )
+    assert response.status_code == 200
+    updated = db.get_author(tmp_path / "artpull.db", author["id"])
+    assert updated is not None
+    assert updated["collection"] == "Impressionism"
+
+
+def test_init_migrates_collection_column(tmp_path):
+    path = tmp_path / "old.db"
+    with db.connect(path) as conn:
+        conn.execute(
+            "CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, "
+            "interval_hours INTEGER NOT NULL DEFAULT 24, auto_push INTEGER NOT NULL DEFAULT 0, "
+            "last_fetch_at TEXT, created_at TEXT NOT NULL)"
+        )
+    db.init(path)
+    columns = {row["name"] for row in db.connect(path).execute("PRAGMA table_info(authors)")}
+    assert "collection" in columns
 
 
 def _start_stub():

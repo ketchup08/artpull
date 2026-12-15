@@ -14,7 +14,9 @@ uvicorn artpull.web:app --reload
 ```
 
 Add an author in `/authors`, press fetch, then push works to monbooru from
-`/works`.
+`/works`. Each author has a collection; it is sent to monbooru as the image's
+home collection (`collection` on the API), so artists can land in different
+galleries.
 
 `EUROPEANA_KEY` is optional; frame falls back to its shared demo key.
 

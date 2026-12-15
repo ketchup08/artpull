@@ -90,11 +90,17 @@ def create_app(cfg: Config) -> FastAPI:
         name: str = Form(...),
         interval_hours: int = Form(24),
         auto_push: bool = Form(False),
+        collection: str = Form(""),
     ):
         try:
-            db.add_author(_db(cfg), name.strip(), interval_hours, auto_push)
+            db.add_author(_db(cfg), name.strip(), interval_hours, auto_push, collection.strip())
         except Exception as exc:
             return _redirect("/authors", str(exc))
+        return RedirectResponse("/authors", status_code=303)
+
+    @app.post("/authors/{author_id}/update")
+    def update_author(author_id: int, collection: str = Form("")):
+        db.update_author_collection(_db(cfg), author_id, collection.strip())
         return RedirectResponse("/authors", status_code=303)
 
     @app.post("/authors/{author_id}/delete")

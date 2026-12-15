@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS authors (
     name TEXT NOT NULL UNIQUE,
     interval_hours INTEGER NOT NULL DEFAULT 24,
     auto_push INTEGER NOT NULL DEFAULT 0,
+    collection TEXT NOT NULL DEFAULT '',
     last_fetch_at TEXT,
     created_at TEXT NOT NULL
 );
@@ -42,15 +43,30 @@ def init(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with connect(path) as conn:
         conn.executescript(SCHEMA)
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(authors)")}
+        if "collection" not in columns:
+            conn.execute("ALTER TABLE authors ADD COLUMN collection TEXT NOT NULL DEFAULT ''")
 
 
-def add_author(path: Path, name: str, interval_hours: int, auto_push: bool) -> int:
+def add_author(
+    path: Path,
+    name: str,
+    interval_hours: int,
+    auto_push: bool,
+    collection: str = "",
+) -> int:
     with connect(path) as conn:
         cur = conn.execute(
-            "INSERT INTO authors(name, interval_hours, auto_push, created_at) VALUES(?,?,?,datetime('now'))",
-            (name, interval_hours, int(auto_push)),
+            "INSERT INTO authors(name, interval_hours, auto_push, collection, created_at) "
+            "VALUES(?,?,?,?,datetime('now'))",
+            (name, interval_hours, int(auto_push), collection),
         )
         return int(cur.lastrowid)
+
+
+def update_author_collection(path: Path, author_id: int, collection: str) -> None:
+    with connect(path) as conn:
+        conn.execute("UPDATE authors SET collection=? WHERE id=?", (collection, author_id))
 
 
 def list_authors(path: Path) -> list[sqlite3.Row]:
