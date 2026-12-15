@@ -22,7 +22,7 @@
       <td>{{ work['medium'] }}</td>
       <td>{{ work['license'] }}</td>
       <td>{{ work['source'] }}</td>
-      <td>{{ work['tags'] or "-" }}</td>
+      <td>{{ work['tags']|tags or "-" }}</td>
       <td>
         {% if work['pushed_at'] %}
           <span class="ok">pushed {{ work['pushed_at'] }}</span>

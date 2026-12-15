@@ -3,24 +3,27 @@
 <h1>Authors</h1>
 <form method="post" action="/authors" class="row">
   <input name="name" placeholder="artist name" required>
-  <input name="interval_hours" type="number" value="24" min="1">
+  <input name="interval_hours" type="number" value="{{ cfg.fetch_interval_hours }}" min="1" title="fetch every N hours">
   <input name="collection" placeholder="collection">
   <label><input type="checkbox" name="auto_push" value="true"> auto push</label>
   <button type="submit">add</button>
 </form>
 <table>
-  <thead><tr><th>Name</th><th>Every</th><th>Auto push</th><th>Last fetch</th><th>Collection</th><th></th></tr></thead>
+  <thead><tr><th>Name</th><th>Last fetch</th><th>Every / Auto push / Collection</th><th></th></tr></thead>
   <tbody>
   {% for author in authors %}
     <tr>
       <td>{{ author['name'] }}</td>
-      <td>{{ author['interval_hours'] }}h</td>
-      <td>{{ "yes" if author['auto_push'] else "no" }}</td>
       <td>{{ author['last_fetch_at'] or "-" }}</td>
       <td>
         <form method="post" action="/authors/{{ author['id'] }}/update" class="inline">
+          <input name="interval_hours" type="number" min="1" value="{{ author['interval_hours'] }}" size="4">h
+          <select name="auto_push">
+            <option value="false" {{ "" if author['auto_push'] else "selected" }}>no auto push</option>
+            <option value="true" {{ "selected" if author['auto_push'] else "" }}>auto push</option>
+          </select>
           <input name="collection" value="{{ author['collection'] }}" placeholder="collection" size="12">
-          <button type="submit">set</button>
+          <button type="submit">save</button>
         </form>
       </td>
       <td>

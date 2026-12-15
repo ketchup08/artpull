@@ -17,8 +17,19 @@ Add an author in `/authors`, press fetch, then push works to monbooru from
 `/works`. Each author has a collection; it is sent to monbooru as the image's
 home collection (`collection` on the API), so artists can land in different
 galleries. If an author's collection is empty, `MONBOORU_DEFAULT_COLLECTION`
-is used. With auto push enabled, fetching also pushes the author's unpushed
-works; tags are stored when works are fetched and again when they are pushed.
+is used. An author's fetch interval, auto push and collection can be changed
+later from the authors list (fields left out of an update, or an empty
+interval, keep their stored values).
+
+A background scheduler checks every 10 minutes and fetches each author whose
+own interval (in hours) has passed since their last fetch.
+`FETCH_INTERVAL_HOURS` is the interval new authors get when none is given.
+With auto push enabled, fetching (manual or scheduled) also pushes the
+author's unpushed works; tags are stored when works are fetched and again when
+they are pushed.
+
+`FETCH_INTERVAL_HOURS` and `MAX_PER_SOURCE` must be whole numbers of at least
+1; the app refuses to start otherwise.
 
 `EUROPEANA_KEY` is optional; frame falls back to its shared demo key.
 
