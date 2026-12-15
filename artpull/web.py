@@ -58,7 +58,18 @@ def run_due(cfg: Config) -> list[int]:
 
     Returns the ids of the authors that were fetched."""
     fetched = []
+    if cfg.random_enabled:
+        try:
+            random_author = service.random_author(cfg)
+            if _due(random_author, cfg.random_interval_hours):
+                service.fetch_random(cfg)
+                fetched.append(random_author["id"])
+        except Exception:
+            log.warning("scheduled random intake failed", exc_info=True)
     for author in db.list_authors(cfg.db_path):
+        # The random intake has its own schedule above; it is never searched by name.
+        if author["name"] == db.RANDOM_AUTHOR:
+            continue
         # interval_hours is NOT NULL; the fallback only covers rows stored as 0.
         if not _due(author, author["interval_hours"] or cfg.fetch_interval_hours):
             continue
@@ -176,9 +187,14 @@ def create_app(cfg: Config) -> FastAPI:
         if author is None:
             return _redirect("/authors", "no author")
         try:
-            service.fetch_author(cfg, dict(author))
-            if author["auto_push"]:
-                service.push_author(cfg, author["id"])
+            if author["name"] == db.RANDOM_AUTHOR:
+                # Draws at random (and pushes per RANDOM_AUTO_PUSH) instead of
+                # searching the museums for the literal name.
+                service.fetch_random(cfg)
+            else:
+                service.fetch_author(cfg, dict(author))
+                if author["auto_push"]:
+                    service.push_author(cfg, author["id"])
         except Exception as exc:
             return _redirect("/authors", str(exc))
         return RedirectResponse(f"/works?author_id={author_id}", status_code=303)

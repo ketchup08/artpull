@@ -97,6 +97,35 @@ def update_author(
         )
 
 
+#: The internal author the automatic random intake files its works under.
+RANDOM_AUTHOR = "Random (automatic)"
+
+
+def ensure_random_author(
+    path: Path, collection: str, auto_push: bool, interval_hours: int
+) -> sqlite3.Row:
+    """The random intake's author row, created when missing and kept in step
+    with the configured collection, auto push and interval."""
+    with connect(path) as conn:
+        row = conn.execute("SELECT * FROM authors WHERE name=?", (RANDOM_AUTHOR,)).fetchone()
+        if row is None:
+            conn.execute(
+                "INSERT INTO authors(name, interval_hours, auto_push, collection, created_at) "
+                "VALUES(?,?,?,?,datetime('now'))",
+                (RANDOM_AUTHOR, interval_hours, int(auto_push), collection),
+            )
+        elif (row["collection"], bool(row["auto_push"]), row["interval_hours"]) != (
+            collection,
+            auto_push,
+            interval_hours,
+        ):
+            conn.execute(
+                "UPDATE authors SET collection=?, auto_push=?, interval_hours=? WHERE id=?",
+                (collection, int(auto_push), interval_hours, row["id"]),
+            )
+        return conn.execute("SELECT * FROM authors WHERE name=?", (RANDOM_AUTHOR,)).fetchone()
+
+
 def list_authors(path: Path) -> list[sqlite3.Row]:
     with connect(path) as conn:
         return conn.execute("SELECT * FROM authors ORDER BY name").fetchall()

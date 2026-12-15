@@ -12,6 +12,12 @@ class Config:
     fetch_interval_hours: int
     max_per_source: int
     monbooru_default_collection: str = ""
+    #: Automatic random intake: paintings drawn at random from the museums.
+    random_enabled: bool = True
+    random_interval_hours: int = 24
+    random_count: int = 1
+    random_collection: str = ""
+    random_auto_push: bool = True
 
     @property
     def db_path(self) -> Path:
@@ -31,6 +37,21 @@ def _int(name: str, default: int) -> int:
     return number
 
 
+_TRUE = {"1", "true", "yes", "on"}
+_FALSE = {"0", "false", "no", "off"}
+
+
+def _bool(name: str, default: bool) -> bool:
+    value = os.environ.get(name, "").strip().lower()
+    if not value:
+        return default
+    if value in _TRUE:
+        return True
+    if value in _FALSE:
+        return False
+    raise ValueError(f"{name} must be true or false, got {value!r}")
+
+
 def _url(value: str) -> str:
     value = value.strip().rstrip("/")
     if value and "://" not in value:
@@ -47,4 +68,9 @@ def load() -> Config:
         fetch_interval_hours=_int("FETCH_INTERVAL_HOURS", 24),
         max_per_source=_int("MAX_PER_SOURCE", 10),
         monbooru_default_collection=os.environ.get("MONBOORU_DEFAULT_COLLECTION", "").strip(),
+        random_enabled=_bool("RANDOM_ENABLED", True),
+        random_interval_hours=_int("RANDOM_INTERVAL_HOURS", 24),
+        random_count=_int("RANDOM_COUNT", 1),
+        random_collection=os.environ.get("RANDOM_COLLECTION", "").strip(),
+        random_auto_push=_bool("RANDOM_AUTO_PUSH", True),
     )

@@ -1,8 +1,11 @@
 import logging
+import random
 import re
 from datetime import datetime, timezone
 
 import httpx
+from frame_server.library.draw_plan import painted
+from frame_server.library.museums import Discovery
 
 from .color import analyse
 from .config import Config
@@ -66,20 +69,117 @@ def fetch_author(cfg: Config, author: dict) -> tuple[int, int]:
                 added += 1
                 if not item.thumb_url:
                     continue
-                try:
-                    resp = http.get(item.thumb_url)
-                    resp.raise_for_status()
-                except Exception:
-                    log.warning("thumbnail download failed: %s", item.thumb_url, exc_info=True)
-                    continue
-                thumb_file = cfg.data_dir / "thumbs" / _safe(f"{key}_{item.source_id}.jpg")
-                thumb_file.parent.mkdir(parents=True, exist_ok=True)
-                thumb_file.write_bytes(resp.content)
-                db.set_thumb(path, work_id, str(thumb_file))
-                color_tags, _ = analyse(resp.content, item.medium, "")
-                db.set_tags(path, work_id, _tags(item.artist, color_tags))
+                content = _download_thumb(http, item.thumb_url)
+                if content is not None:
+                    _keep_thumb(cfg, key, item, work_id, content)
     db.mark_last_fetch(path, author["id"])
     return added, seen
+
+
+#: Most items a random draw looks at in one source before trying the next, so
+#: a source that only yields known works (or works without thumbnails) can't
+#: page on forever.
+RANDOM_DRAWS_PER_SOURCE = 30
+
+
+def random_author(cfg: Config):
+    """The internal author the random intake files its works under, in step
+    with the configuration."""
+    return db.ensure_random_author(
+        cfg.db_path,
+        cfg.random_collection or cfg.monbooru_default_collection,
+        cfg.random_auto_push,
+        cfg.random_interval_hours,
+    )
+
+
+def fetch_random(cfg: Config) -> tuple[int, int]:
+    """Draw random paintings from the museums, no author needed, and store up
+    to ``cfg.random_count`` new ones under the random author.
+
+    Sources are tried in random order; one that fails, yields nothing or only
+    known works is skipped. Returns (added, already_known)."""
+    path = cfg.db_path
+    author = random_author(cfg)
+    rng = random.SystemRandom()
+    spec = Discovery(kind="painting")
+    added = 0
+    seen = 0
+    with opened(cfg) as (http, sources):
+        keys = list(sources)
+        rng.shuffle(keys)
+        for key in keys:
+            if added >= cfg.random_count:
+                break
+            looked = 0
+            try:
+                for item in sources[key].random_draw(spec, rng):
+                    looked += 1
+                    if looked > RANDOM_DRAWS_PER_SOURCE:
+                        break
+                    try:
+                        if db.find_work(path, key, item.source_id) is not None:
+                            seen += 1
+                            continue
+                        if not item.thumb_url:
+                            continue
+                        # Museums' "painting" filters are coarse (Openverse's
+                        # gave ewers and textiles): keep what frame's own
+                        # draws count as a painting.
+                        if not painted(item):
+                            continue
+                        content = _download_thumb(http, item.thumb_url)
+                        if content is None:
+                            continue
+                        work_id = db.upsert_work(
+                            path,
+                            author["id"],
+                            key,
+                            item.source_id,
+                            item.title,
+                            item.artist,
+                            str(item.year or ""),
+                            item.medium,
+                            item.license,
+                            item.image_url,
+                            item.thumb_url,
+                        )
+                        _keep_thumb(cfg, key, item, work_id, content)
+                    except Exception:
+                        log.warning("random item from %s failed", key, exc_info=True)
+                        continue
+                    added += 1
+                    log.info("random intake: %s %s %r", key, item.source_id, item.title)
+                    if added >= cfg.random_count:
+                        break
+            except Exception:
+                log.warning("random draw on %s failed", key, exc_info=True)
+                continue
+    if added < cfg.random_count:
+        log.info("random intake found %d of %d new works", added, cfg.random_count)
+    if cfg.random_auto_push:
+        push_author(cfg, author["id"])
+    db.mark_last_fetch(path, author["id"])
+    return added, seen
+
+
+def _download_thumb(http, url: str) -> bytes | None:
+    try:
+        resp = http.get(url)
+        resp.raise_for_status()
+    except Exception:
+        log.warning("thumbnail download failed: %s", url, exc_info=True)
+        return None
+    return resp.content
+
+
+def _keep_thumb(cfg: Config, key: str, item, work_id: int, content: bytes) -> None:
+    thumb_file = cfg.data_dir / "thumbs" / _safe(f"{key}_{item.source_id}.jpg")
+    thumb_file.parent.mkdir(parents=True, exist_ok=True)
+    thumb_file.write_bytes(content)
+    db.set_thumb(cfg.db_path, work_id, str(thumb_file))
+    color_tags, _ = analyse(content, item.medium, "")
+    db.set_tags(cfg.db_path, work_id, _tags(item.artist, color_tags))
 
 
 def push_work(cfg: Config, work: dict) -> dict:

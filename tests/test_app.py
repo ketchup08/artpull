@@ -12,7 +12,10 @@ from artpull.monbooru import Monbooru
 from artpull.web import create_app
 
 
-def cfg(tmp_path: Path, monbooru_url: str) -> Config:
+def cfg(tmp_path: Path, monbooru_url: str, **extra) -> Config:
+    # The random intake is off unless a test turns it on, so run_due stays
+    # about the authors it was given.
+    extra.setdefault("random_enabled", False)
     return Config(
         monbooru_url=monbooru_url,
         monbooru_token="test",
@@ -20,6 +23,7 @@ def cfg(tmp_path: Path, monbooru_url: str) -> Config:
         data_dir=tmp_path,
         fetch_interval_hours=24,
         max_per_source=5,
+        **extra,
     )
 
 
@@ -585,6 +589,290 @@ def test_monbooru_errors_are_useful():
         assert "HTTP 401" in message and "MONBOORU_TOKEN" in message and "bad token" in message
     finally:
         server.shutdown()
+
+
+def _jpeg(rgb=(200, 30, 30)) -> bytes:
+    buf = BytesIO()
+    Image.new("RGB", (32, 32), rgb).save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+def _image_and_upload_stub():
+    """A server that answers any GET with a JPEG and records POSTed bodies."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+
+    jpeg = _jpeg((30, 30, 200))
+    bodies = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("content-type", "image/jpeg")
+            self.send_header("content-length", str(len(jpeg)))
+            self.end_headers()
+            self.wfile.write(jpeg)
+
+        def do_POST(self):
+            bodies.append(self.rfile.read(int(self.headers.get("content-length", 0))))
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"id": 3}')
+
+        def log_message(self, format, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, bodies
+
+
+def _fake_random_sources(monkeypatch, base_url: str):
+    """Patch service.opened with a source drawing 2 new paintings and 1 the
+    db already has, a broken source and an empty one."""
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from artpull import service
+
+    from frame_server.library.models import Item
+
+    jpeg = _jpeg()
+    drawn = []
+
+    def item(source_id, thumb=True, medium="oil on canvas"):
+        return Item(
+            id=f"fake:{source_id}",
+            source="fake",
+            source_id=source_id,
+            title=f"Random {source_id}",
+            artist="Fake Artist",
+            year=1890,
+            medium=medium,
+            license="CC0",
+            image_url=f"{base_url}/image/{source_id}.jpg",
+            thumb_url=f"{base_url}/thumb/{source_id}.jpg" if thumb else "",
+        )
+
+    class FakeSource:
+        def random_draw(self, spec, rng):
+            assert spec.kind == "painting"
+            drawn.append(spec)
+            yield item("dup")
+            yield item("nothumb", thumb=False)
+            # A coarse "painting" filter let a pot through: it is left out.
+            yield item("ewer", medium="glazed earthenware")
+            yield item("r1")
+            yield item("r2")
+
+    class Broken:
+        def random_draw(self, spec, rng):
+            raise RuntimeError("bot wall")
+
+    class Empty:
+        def random_draw(self, spec, rng):
+            return iter(())
+
+    class FakeHttp:
+        def get(self, url):
+            return SimpleNamespace(content=jpeg, raise_for_status=lambda: None)
+
+    @contextmanager
+    def fake_opened(c):
+        yield FakeHttp(), {"fake": FakeSource(), "broken": Broken(), "empty": Empty()}
+
+    monkeypatch.setattr(service, "opened", fake_opened)
+    return drawn
+
+
+def test_fetch_random_adds_paintings_and_pushes(tmp_path, monkeypatch):
+    from artpull import service
+
+    server, bodies = _image_and_upload_stub()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        _fake_random_sources(monkeypatch, base)
+        test_cfg = cfg(
+            tmp_path, base, random_enabled=True, random_count=5,
+            monbooru_default_collection="Default Art",
+        )
+        path = test_cfg.db_path
+        db.init(path)
+        other = db.add_author(path, "Someone", 24, False, "")
+        db.upsert_work(path, other, "fake", "dup", "Known", "X", "", "", "", "", "")
+        # An older unpushed random work goes out with the new ones.
+        old_random = service.random_author(test_cfg)["id"]
+        db.upsert_work(
+            path, old_random, "fake", "old", "Old", "Fake Artist", "", "", "",
+            f"{base}/image/old.jpg", "",
+        )
+
+        assert service.fetch_random(test_cfg) == (2, 1)
+        author = service.random_author(test_cfg)
+        assert author["id"] == old_random
+        assert author["name"] == db.RANDOM_AUTHOR
+        assert author["collection"] == "Default Art" and author["auto_push"] == 1
+        assert author["last_fetch_at"]
+        works = {w["source_id"]: w for w in db.list_works(path, author["id"])}
+        assert set(works) == {"r1", "r2", "old"}
+        for key in ("r1", "r2"):
+            work = works[key]
+            assert Path(work["thumb_path"]).exists()
+            tags = db.parse_tags(work["tags"])
+            assert tags[0] == "artist:Fake_Artist"
+            assert len(tags) > 1  # colour tags from frame
+        assert all(w["pushed_at"] for w in works.values())
+        assert len(bodies) == 3
+        assert all(b"Default Art" in b and b"artist:Fake_Artist" in b for b in bodies)
+        # The duplicate stays with its own author; no thumb or no painting: not kept.
+        assert db.find_work(path, "fake", "dup")["author_id"] == other
+        assert db.find_work(path, "fake", "ewer") is None
+        assert db.find_work(path, "fake", "nothumb") is None
+
+        # Nothing new the second time: every drawn work is already known.
+        assert service.fetch_random(test_cfg) == (0, 3)
+        assert len(bodies) == 3
+    finally:
+        server.shutdown()
+
+
+def test_fetch_random_stops_at_count_and_respects_no_push(tmp_path, monkeypatch):
+    from artpull import service
+
+    _fake_random_sources(monkeypatch, "http://img")
+    pushed = []
+    monkeypatch.setattr(service, "push_work", lambda c, w: pushed.append(w["id"]))
+    test_cfg = cfg(
+        tmp_path, "http://127.0.0.1:1", random_enabled=True, random_auto_push=False,
+        random_collection="Random Art", random_interval_hours=6,
+    )
+    db.init(test_cfg.db_path)
+
+    added, _ = service.fetch_random(test_cfg)
+    assert added == 1  # RANDOM_COUNT defaults to 1
+    author = service.random_author(test_cfg)
+    assert (author["collection"], author["auto_push"], author["interval_hours"]) == (
+        "Random Art", 0, 6,
+    )
+    works = db.list_works(test_cfg.db_path, author["id"])
+    assert len(works) == 1 and works[0]["pushed_at"] is None
+    assert pushed == []
+
+    # A changed configuration updates the same row.
+    changed = cfg(
+        tmp_path, "http://127.0.0.1:1", random_enabled=True, random_auto_push=True,
+        random_interval_hours=12, monbooru_default_collection="Fallback",
+    )
+    again = service.random_author(changed)
+    assert again["id"] == author["id"]
+    assert (again["collection"], again["auto_push"], again["interval_hours"]) == (
+        "Fallback", 1, 12,
+    )
+    assert [a["name"] for a in db.list_authors(test_cfg.db_path)] == [db.RANDOM_AUTHOR]
+
+
+def test_run_due_runs_random_intake_when_due(tmp_path, monkeypatch):
+    from artpull import service, web
+
+    test_cfg = cfg(tmp_path, "http://127.0.0.1:1", random_enabled=True, random_interval_hours=6)
+    path = test_cfg.db_path
+    db.init(path)
+    artist = db.add_author(path, "Artist", 24, True, "")
+    calls, fetched, pushed = [], [], []
+
+    def fake_random(c):
+        calls.append(c)
+        db.mark_last_fetch(c.db_path, service.random_author(c)["id"])
+        return 1, 0
+
+    monkeypatch.setattr(service, "fetch_random", fake_random)
+    def fake_author(c, a):
+        fetched.append(a["name"])
+        db.mark_last_fetch(c.db_path, a["id"])
+
+    monkeypatch.setattr(service, "fetch_author", fake_author)
+    monkeypatch.setattr(service, "push_author", lambda c, i: pushed.append(i))
+
+    random_id = service.random_author(test_cfg)["id"]
+    assert sorted(web.run_due(test_cfg)) == sorted([random_id, artist])
+    assert len(calls) == 1
+    # The random author is never searched or pushed as a normal author.
+    assert fetched == ["Artist"] and pushed == [artist]
+
+    # Fresh: nothing runs again.
+    assert web.run_due(test_cfg) == []
+    assert len(calls) == 1
+
+    # Older than its interval: due again.
+    with db.connect(path) as conn:
+        conn.execute(
+            "UPDATE authors SET last_fetch_at=datetime('now', '-7 hours') WHERE id=?",
+            (random_id,),
+        )
+    assert web.run_due(test_cfg) == [random_id]
+    assert len(calls) == 2
+
+    # Disabled: never runs.
+    with db.connect(path) as conn:
+        conn.execute("UPDATE authors SET last_fetch_at=NULL WHERE id=?", (random_id,))
+    off = cfg(tmp_path, "http://127.0.0.1:1", random_enabled=False)
+    assert web.run_due(off) == []
+    assert len(calls) == 2
+
+
+def test_run_due_survives_random_failure(tmp_path, monkeypatch):
+    from artpull import service, web
+
+    test_cfg = cfg(tmp_path, "http://127.0.0.1:1", random_enabled=True)
+    db.init(test_cfg.db_path)
+    good = db.add_author(test_cfg.db_path, "Good", 24, False, "")
+
+    def boom(c):
+        raise RuntimeError("all museums down")
+
+    monkeypatch.setattr(service, "fetch_random", boom)
+    monkeypatch.setattr(service, "fetch_author", lambda c, a: None)
+    assert web.run_due(test_cfg) == [good]
+
+
+def test_random_config(monkeypatch):
+    from artpull import config
+
+    for name in (
+        "RANDOM_ENABLED", "RANDOM_INTERVAL_HOURS", "RANDOM_COUNT",
+        "RANDOM_COLLECTION", "RANDOM_AUTO_PUSH",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    loaded = config.load()
+    assert loaded.random_enabled is True
+    assert loaded.random_interval_hours == 24 and loaded.random_count == 1
+    assert loaded.random_collection == "" and loaded.random_auto_push is True
+
+    monkeypatch.setenv("RANDOM_ENABLED", " off ")
+    monkeypatch.setenv("RANDOM_INTERVAL_HOURS", "6")
+    monkeypatch.setenv("RANDOM_COUNT", " 3 ")
+    monkeypatch.setenv("RANDOM_COLLECTION", " Random Art ")
+    monkeypatch.setenv("RANDOM_AUTO_PUSH", "False")
+    loaded = config.load()
+    assert loaded.random_enabled is False
+    assert (loaded.random_interval_hours, loaded.random_count) == (6, 3)
+    assert loaded.random_collection == "Random Art" and loaded.random_auto_push is False
+
+    monkeypatch.setenv("RANDOM_ENABLED", "yes")
+    assert config.load().random_enabled is True
+
+    for name, value, message in [
+        ("RANDOM_COUNT", "0", "RANDOM_COUNT must be at least 1"),
+        ("RANDOM_INTERVAL_HOURS", "-1", "RANDOM_INTERVAL_HOURS must be at least 1"),
+        ("RANDOM_INTERVAL_HOURS", "daily", "whole number"),
+        ("RANDOM_ENABLED", "maybe", "RANDOM_ENABLED must be true or false"),
+        ("RANDOM_AUTO_PUSH", "2", "RANDOM_AUTO_PUSH must be true or false"),
+    ]:
+        monkeypatch.setenv(name, value)
+        with pytest.raises(ValueError, match=message):
+            config.load()
+        monkeypatch.delenv(name)
 
 
 def _start_stub():
