@@ -11,13 +11,16 @@
   <button type="submit">filter</button>
 </form>
 <table>
-  <thead><tr><th></th><th>Title</th><th>Artist</th><th>Source</th><th>Tags</th><th></th></tr></thead>
+  <thead><tr><th></th><th>Title</th><th>Artist</th><th>Year</th><th>Medium</th><th>License</th><th>Source</th><th>Tags</th><th></th></tr></thead>
   <tbody>
   {% for work in works %}
     <tr>
       <td>{% if work['thumb_path'] %}<img src="/media/{{ work['thumb_path'].rsplit('/', 1)[-1] }}" alt="">{% endif %}</td>
       <td>{{ work['title'] }}</td>
       <td>{{ work['artist'] }}</td>
+      <td>{{ work['year'] }}</td>
+      <td>{{ work['medium'] }}</td>
+      <td>{{ work['license'] }}</td>
       <td>{{ work['source'] }}</td>
       <td>{{ work['tags'] or "-" }}</td>
       <td>

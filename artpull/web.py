@@ -2,7 +2,7 @@ import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import FileResponse, RedirectResponse
@@ -21,7 +21,12 @@ def _db(cfg: Config) -> Path:
 
 
 def _redirect(where: str, error: str = "") -> RedirectResponse:
-    return RedirectResponse(where + (f"?error={quote(error)}" if error else ""), status_code=303)
+    if error:
+        parts = urlsplit(where)
+        query = parse_qsl(parts.query)
+        query.append(("error", error))
+        where = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), ""))
+    return RedirectResponse(where, status_code=303)
 
 
 def _due(author, hours: int) -> bool:
@@ -46,6 +51,8 @@ def create_app(cfg: Config) -> FastAPI:
                     if _due(author, cfg.fetch_interval_hours):
                         try:
                             service.fetch_author(cfg, dict(author))
+                            if author["auto_push"]:
+                                service.push_author(cfg, author["id"])
                         except Exception:
                             pass
 
@@ -115,6 +122,8 @@ def create_app(cfg: Config) -> FastAPI:
             return _redirect("/authors", "no author")
         try:
             service.fetch_author(cfg, dict(author))
+            if author["auto_push"]:
+                service.push_author(cfg, author["id"])
         except Exception as exc:
             return _redirect("/authors", str(exc))
         return RedirectResponse(f"/works?author_id={author_id}", status_code=303)

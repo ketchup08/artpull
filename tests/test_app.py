@@ -161,8 +161,37 @@ def test_push_uses_default_collection(tmp_path):
             },
         )
         assert b"Default Art" in bodies[0]
+        row = db.get_work(path, work_id)
+        assert row is not None and row["tags"]
     finally:
         server.shutdown()
+
+
+def test_redirect_keeps_query():
+    from artpull.web import _redirect
+
+    response = _redirect("/works?author_id=1", "boom")
+    assert response.headers["location"] == "/works?author_id=1&error=boom"
+
+
+def test_push_author_only_unpushed(tmp_path, monkeypatch):
+    from artpull import service
+
+    path = tmp_path / "artpull.db"
+    db.init(path)
+    author_id = db.add_author(path, "Auto Artist", 24, False, "")
+    first = db.upsert_work(path, author_id, "test", "1", "One", "A", "", "", "", "", "")
+    second = db.upsert_work(path, author_id, "test", "2", "Two", "A", "", "", "", "", "")
+    db.set_pushed(path, first, "2026-01-01T00:00:00+00:00")
+    calls = []
+
+    def fake_push(cfg, work):
+        calls.append(work["id"])
+        db.set_pushed(cfg.data_dir / "artpull.db", work["id"], "2026-01-01T00:00:00+00:00")
+
+    monkeypatch.setattr(service, "push_work", fake_push)
+    service.push_author(cfg(tmp_path, "http://127.0.0.1:1"), author_id)
+    assert calls == [second]
 
 
 def test_author_collection(tmp_path):

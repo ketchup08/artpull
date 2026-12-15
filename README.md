@@ -17,7 +17,8 @@ Add an author in `/authors`, press fetch, then push works to monbooru from
 `/works`. Each author has a collection; it is sent to monbooru as the image's
 home collection (`collection` on the API), so artists can land in different
 galleries. If an author's collection is empty, `MONBOORU_DEFAULT_COLLECTION`
-is used.
+is used. With auto push enabled, fetching also pushes the author's unpushed
+works; tags are stored when works are fetched and again when they are pushed.
 
 `EUROPEANA_KEY` is optional; frame falls back to its shared demo key.
 

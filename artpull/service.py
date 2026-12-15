@@ -60,6 +60,11 @@ def fetch_author(cfg: Config, author: dict) -> tuple[int, int]:
             )
             if thumb_path:
                 db.set_thumb(path, work_id, thumb_path)
+                try:
+                    tags, _ = analyse(Path(thumb_path).read_bytes(), item.medium, "")
+                    db.set_tags(path, work_id, _tags(item.artist, tags))
+                except Exception:
+                    pass
             added += 1
     db.mark_last_fetch(path, author["id"])
     return added, seen
@@ -73,6 +78,7 @@ def push_work(cfg: Config, work: dict) -> str:
     response.raise_for_status()
     color_tags, _ = analyse(response.content, work["medium"], "")
     tags = _tags(work["artist"], color_tags)
+    db.set_tags(cfg.data_dir / "artpull.db", work["id"], tags)
     filename = _safe(f"{work['source']}_{work['source_id']}.jpg")
     author = db.get_author(cfg.data_dir / "artpull.db", work["author_id"])
     collection = (author["collection"] if author else "") or cfg.monbooru_default_collection
@@ -82,6 +88,17 @@ def push_work(cfg: Config, work: dict) -> str:
     at = datetime.now(timezone.utc).isoformat()
     db.set_pushed(cfg.data_dir / "artpull.db", work["id"], at)
     return json.dumps({"id": result.get("id"), "tags": tags})
+
+
+def push_author(cfg: Config, author_id: int) -> None:
+    path = cfg.data_dir / "artpull.db"
+    for work in db.list_works(path, author_id):
+        if work["pushed_at"]:
+            continue
+        try:
+            push_work(cfg, dict(work))
+        except Exception:
+            pass
 
 
 def _safe(name: str) -> str:
