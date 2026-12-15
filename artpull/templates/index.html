@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>artpull</h1>
+<p class="muted">
+  monbooru: {{ cfg.monbooru_url }}{% if cfg.monbooru_token %} (token set){% else %} (no token){% endif %}
+</p>
+<div class="counts">
+  <span>{{ authors|length }} authors</span>
+  <span>{{ works|length }} recent works</span>
+</div>
+<h2>Recent works</h2>
+<table>
+  <thead><tr><th></th><th>Title</th><th>Artist</th><th>Source</th><th></th></tr></thead>
+  <tbody>
+  {% for work in works %}
+    <tr>
+      <td>{% if work['thumb_path'] %}<img src="/media/{{ work['thumb_path'].rsplit('/', 1)[-1] }}" alt="">{% endif %}</td>
+      <td>{{ work['title'] }}</td>
+      <td>{{ work['artist'] }}</td>
+      <td>{{ work['source'] }}</td>
+      <td><a href="/works?author_id={{ work['author_id'] }}">open</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p><a href="/works">all works</a> · <a href="/authors">manage authors</a></p>
+{% endblock %}

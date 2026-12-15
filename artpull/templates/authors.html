@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Authors</h1>
+<form method="post" action="/authors" class="row">
+  <input name="name" placeholder="artist name" required>
+  <input name="interval_hours" type="number" value="24" min="1">
+  <label><input type="checkbox" name="auto_push" value="true"> auto push</label>
+  <button type="submit">add</button>
+</form>
+<table>
+  <thead><tr><th>Name</th><th>Every</th><th>Auto push</th><th>Last fetch</th><th></th></tr></thead>
+  <tbody>
+  {% for author in authors %}
+    <tr>
+      <td>{{ author['name'] }}</td>
+      <td>{{ author['interval_hours'] }}h</td>
+      <td>{{ "yes" if author['auto_push'] else "no" }}</td>
+      <td>{{ author['last_fetch_at'] or "-" }}</td>
+      <td>
+        <form method="post" action="/authors/{{ author['id'] }}/fetch" class="inline">
+          <button type="submit">fetch</button>
+        </form>
+        <form method="post" action="/authors/{{ author['id'] }}/delete" class="inline">
+          <button type="submit" class="danger">delete</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

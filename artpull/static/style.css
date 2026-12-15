@@ -1,0 +1,112 @@
+:root {
+  --fg: #1b1b1f;
+  --muted: #5b5b66;
+  --line: #dcdce4;
+  --card: #f6f6f9;
+  --accent: #3b5bdb;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font: 15px/1.45 system-ui, sans-serif;
+  color: var(--fg);
+  background: #fff;
+}
+
+nav {
+  display: flex;
+  gap: 1rem;
+  padding: 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+nav a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+main {
+  max-width: 900px;
+  margin: 1.5rem auto;
+  padding: 0 1rem;
+}
+
+h1 {
+  font-size: 1.4rem;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.error {
+  max-width: 900px;
+  margin: 1rem auto 0;
+  padding: 0.6rem 1rem;
+  background: #fdecec;
+  border: 1px solid #e6b4b4;
+  border-radius: 6px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 1rem;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 0.45rem 0.5rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+th {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+img {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 4px;
+  background: var(--card);
+}
+
+.row,
+.inline {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 1rem 0;
+}
+
+.inline {
+  display: inline;
+  margin: 0;
+}
+
+input,
+select,
+button {
+  font: inherit;
+  padding: 0.35rem 0.5rem;
+}
+
+button {
+  cursor: pointer;
+}
+
+button.danger {
+  color: #b3261e;
+}
+
+.ok {
+  color: #1b6b3a;
+}

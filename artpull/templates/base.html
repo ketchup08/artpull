@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>artpull</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <nav>
+    <a href="/">artpull</a>
+    <a href="/authors">authors</a>
+    <a href="/works">works</a>
+  </nav>
+  {% if error %}<div class="error">{{ error }}</div>{% endif %}
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>
