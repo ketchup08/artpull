@@ -1,0 +1,10 @@
+services:
+  artpull:
+    image: ghcr.io/ketchup08/artpull:latest
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/data
+    restart: unless-stopped

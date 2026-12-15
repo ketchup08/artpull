@@ -18,12 +18,18 @@ Add an author in `/authors`, press fetch, then push works to monbooru from
 
 `EUROPEANA_KEY` is optional; frame falls back to its shared demo key.
 
-## Docker
+## Docker Compose
 
 ```
-docker build -t artpull .
-docker run -p 8000:8000 -v $PWD/data:/data artpull
+cp .env.example .env
+# set MONBOORU_URL and MONBOORU_TOKEN (monbooru API token)
+docker compose up -d
 ```
+
+Open http://localhost:8000. Data lives in ./data and settings come from .env.
+
+To build the image locally instead of pulling the published one, replace
+`image:` with `build: .` in docker-compose.yml and run `docker compose up -d --build`.
 
 Pushes build a Docker image on every push and publish it to GHCR under the
 repository's packages.
